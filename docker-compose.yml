@@ -1,23 +1,45 @@
-version: '2'
+name: hai-proxy
 
 services:
   hai-proxy:
     container_name: hai-proxy
+    build: .
     image: hai-proxy:latest
     expose:
       - "7881"
     volumes:
+      # hai.conf holds the panel's encryption key: keep it readable by uid 10001 only.
       - './config/:/etc/hai-proxy:ro'
-      - './logs/:/var/log/hai-proxy:rw'
+    secrets:
+      - hai_proxy_token
     environment:
       VIRTUAL_HOST: 'hai.mydomain.com'
       VIRTUAL_PORT: '7881'
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 64
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
     networks:
       # connect container to existing docker network "reverse-proxy"
       - reverse-proxy
 
+secrets:
+  hai_proxy_token:
+    # One token per line (several allowed, for rotation). Readable by uid 10001.
+    file: ./secrets/hai_proxy_token
+
 networks:
   reverse-proxy:
-    external:
-      name: reverse-proxy
+    name: reverse-proxy
+    external: true

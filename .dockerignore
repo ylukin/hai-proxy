@@ -1,0 +1,5 @@
+*
+!app.py
+!hai_api.py
+!gunicorn.conf.py
+!requirements.txt
