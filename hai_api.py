@@ -42,6 +42,10 @@ class PanelTimeoutError(PanelError):
     """`hai` did not finish in time."""
 
 
+class PanelRangeError(PanelError):
+    """`hai` rejected a number as out of range for this panel model."""
+
+
 @dataclass(frozen=True, slots=True)
 class UnitStatus:
     """Status of an Omni unit."""
@@ -70,6 +74,21 @@ class ZoneStatus:
     trouble: bool
 
 
+@dataclass(frozen=True, slots=True)
+class TempStatus:
+    """Temperature reported by a zone (auxiliary sensor) or thermostat.
+
+    The panel stores one raw byte per reading; `hai` prints it rounded to
+    whole degrees Fahrenheit and in 0.5 degree Celsius steps. Humidity sensors
+    use the same format, with 0-100 F meaning 0-100 % relative humidity.
+    """
+
+    zone_id: int
+    name: str
+    fahrenheit: int
+    celsius: float
+
+
 def _parse_unit_line(line: str) -> UnitStatus | None:
     """Parse a `hai -r units` line: id,name,status,status text,time."""
     try:
@@ -94,6 +113,16 @@ def _parse_zone_line(line: str) -> ZoneStatus | None:
             arm.strip(),
             trouble=tail.strip() == "LT",
         )
+    except ValueError:
+        return None
+
+
+def _parse_temp_line(line: str) -> TempStatus | None:
+    """Parse a `hai -r temps` line: id,name,fahrenheit,celsius."""
+    try:
+        zone_id, rest = line.split(",", 1)
+        name, fahrenheit, celsius = rest.rsplit(",", 2)
+        return TempStatus(int(zone_id), name.strip(), int(fahrenheit), float(celsius))
     except ValueError:
         return None
 
@@ -151,6 +180,8 @@ class HaiPanel:
         errors = [line for line in lines if line.lstrip().lower().startswith(("error", "bad config"))]
         if proc.returncode != 0 or errors:
             detail = "; ".join(errors) or proc.stderr.strip() or "no output"
+            if any("not in range" in line for line in errors):
+                raise PanelRangeError(f"hai {args[0]}: {detail}")
             raise PanelError(f"hai {args[0]} exited with {proc.returncode}: {detail}")
         return lines
 
@@ -197,6 +228,25 @@ class HaiPanel:
             if (zone := _parse_zone_line(line)) and zone.zone_id == zone_id:
                 return zone
         raise PanelError(f"no status for zone {zone_id} in hai output")
+
+    def temp_status(self, zone_id: int) -> TempStatus | None:
+        """Return the temperature of a zone or thermostat, or None if it has none.
+
+        Temperature zones are often left unnamed, so unlike units and zones they
+        are not checked against the list of named ones: `hai temps` given a
+        number prints a line only if that number reports a temperature.
+        """
+        try:
+            lines = self._run("temps", str(zone_id), str(zone_id))
+        except PanelRangeError:
+            # Beyond the number of temperatures of this panel model.
+            return None
+        for line in lines:
+            if (temp := _parse_temp_line(line)) and temp.zone_id == zone_id:
+                return temp
+        if lines:
+            raise PanelError(f"unexpected hai temps output for {zone_id}")
+        return None
 
     def has_unit(self, unit_id: int) -> bool:
         """Return true if the unit is a named unit of the panel."""

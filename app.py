@@ -245,6 +245,20 @@ def create_app(
             }
         )
 
+    @app.get(f"/api/temp/<int(min=1, max={MAX_ZONE_ID}):zone_id>")
+    def temp_get_status(zone_id: int) -> Response:
+        temp = panel.temp_status(zone_id)
+        if temp is None:
+            return _error(404, "Not Found")
+        return jsonify(
+            {
+                "zone_id": temp.zone_id,
+                "name": temp.name,
+                "temperature_f": temp.fahrenheit,
+                "temperature_c": temp.celsius,
+            }
+        )
+
     return app
 
 

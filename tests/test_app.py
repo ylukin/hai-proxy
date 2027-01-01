@@ -15,7 +15,8 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 UNITS = "1,Kitchen,0,Off,0\n2,Hall, upstairs,150,Level 50,0\n"
 ZONES = "1,Front Door,253,Secure,Latch Secure,Disarmed,\n2,Garage,1,Not ready,Latch Tripped,User bypass,LT\n\n"
-
+TEMPS = "10,Zone  10,51,10.5\n11,Outdoor, north side,39,4.0\n12,Zone  12,60,15.5\n"
+MAX_TEMPS = 176
 
 class FakeHai:
     """Record `hai` invocations and answer with canned output."""
@@ -42,6 +43,11 @@ class FakeHai:
         elif args[0] == "zones":
             lines = ZONES.splitlines()
             out = ZONES if len(args) == 1 else "\n".join(line for line in lines if line.startswith(f"{args[1]},"))
+        elif args[0] == "temps":
+            if int(args[1]) > MAX_TEMPS:
+                out = f"error: temp not in range from 1 to {MAX_TEMPS}\n"
+            else:
+                out = "\n".join(line for line in TEMPS.splitlines() if line.startswith(f"{args[1]},"))
         else:
             out = ""
         return subprocess.CompletedProcess(cmd, self.returncode, out, "")
@@ -253,6 +259,43 @@ def test_get_zone_multiword_arm_status_and_trouble(client) -> None:
 @pytest.mark.parametrize("path", ["/api/zone/3", "/api/zone/216"])
 def test_get_unknown_zone(client, path) -> None:
     assert client.get(path, headers=AUTH).status_code == 404
+
+
+# --- Temperatures -----------------------------------------------------------
+
+
+def test_get_temp(client, fake_hai: FakeHai) -> None:
+    resp = client.get("/api/temp/10", headers=AUTH)
+    assert resp.status_code == 200
+    assert resp.json == {
+        "zone_id": 10,
+        "name": "Zone  10",
+        "temperature_f": 51,
+        "temperature_c": 10.5,
+    }
+    # Not gated on the list of named zones.
+    assert fake_hai.calls == [["hai", "-r", "temps", "10", "10"]]
+
+
+def test_get_temp_name_with_comma(client) -> None:
+    resp = client.get("/api/temp/11", headers=AUTH)
+    assert resp.json["name"] == "Outdoor, north side"
+    assert resp.json["temperature_f"] == 39
+    assert resp.json["temperature_c"] == 4.0
+
+
+@pytest.mark.parametrize("path", ["/api/temp/3", "/api/temp/200", "/api/temp/216"])
+def test_get_unknown_temp(client, path) -> None:
+    assert client.get(path, headers=AUTH).status_code == 404
+
+
+def test_unparsable_temp_is_502(client, fake_hai: FakeHai) -> None:
+    fake_hai.stdout_override = "10,Zone 10,garbage\n"
+    assert client.get("/api/temp/10", headers=AUTH).status_code == 502
+
+
+def test_temp_requires_token(client) -> None:
+    assert client.get("/api/temp/10").status_code == 401
 
 
 # --- Panel failures ---------------------------------------------------------
